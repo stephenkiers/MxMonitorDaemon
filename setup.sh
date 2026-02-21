@@ -16,7 +16,7 @@ prompt_choice() {
             echo "$choice"
             return
         fi
-        echo "Invalid choice. Enter a number between 1 and $max."
+        echo "Invalid choice. Enter a number between 1 and $max." >&2
     done
 }
 
@@ -142,7 +142,7 @@ else
         output=$(ddcctl -d "$d" 2>&1 || true)
         name=$(echo "$output" | sed -n 's/.*D: *[0-9]* - \(.*\)/\1/p' | head -1)
         if [[ -z "$name" ]]; then
-            name=$(echo "$output" | grep -oP '(?<=I: ).*' | head -1 || true)
+            name=$(echo "$output" | sed -n 's/.*I: \(.*\)/\1/p' | head -1)
         fi
         if [[ -n "$name" && ! "$output" =~ "No monitor" && ! "$output" =~ "error" ]]; then
             MONITORS+=("$name")
@@ -219,11 +219,17 @@ if [[ "$confirm" =~ ^[Nn]$ ]]; then
 fi
 
 mkdir -p "$CONFIG_DIR"
+
+# Sanitize values by escaping double quotes
+KEYBOARD_MAC_SAFE="${KEYBOARD_MAC//\"/\\\"}"
+KEYBOARD_NAME_SAFE="${KEYBOARD_NAME//\"/\\\"}"
+MONITOR_NAME_SAFE="${MONITOR_NAME//\"/\\\"}"
+
 cat > "$CONFIG_FILE" <<EOF
-KEYBOARD_MAC="$KEYBOARD_MAC"
-KEYBOARD_NAME="$KEYBOARD_NAME"
+KEYBOARD_MAC="$KEYBOARD_MAC_SAFE"
+KEYBOARD_NAME="$KEYBOARD_NAME_SAFE"
 DDC_TOOL="$DDC_TOOL"
-MONITOR_NAME="$MONITOR_NAME"
+MONITOR_NAME="$MONITOR_NAME_SAFE"
 MONITOR_DISPLAY_NUM="$MONITOR_DISPLAY_NUM"
 INPUT_CODE="$INPUT_CODE"
 EOF

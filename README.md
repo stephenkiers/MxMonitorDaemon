@@ -69,4 +69,4 @@ MONITOR_DISPLAY_NUM="1"
 INPUT_CODE="14"
 ```
 
-Edit this file directly or run `./install.sh --reconfigure` to re-run the wizard.
+Edit this file directly or run `./install.sh --reconfigure` to re-run the wizard. After editing the config, re-run `./install.sh` to reload the agent with the new settings.
