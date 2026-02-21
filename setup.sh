@@ -1,0 +1,231 @@
+#!/bin/bash
+set -e
+
+CONFIG_DIR="$HOME/.config/monitor-switch"
+CONFIG_FILE="$CONFIG_DIR/config"
+
+# --- Helpers ---
+
+prompt_choice() {
+    local prompt="$1"
+    local max="$2"
+    local choice
+    while true; do
+        read -rp "$prompt [1-$max]: " choice
+        if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= max )); then
+            echo "$choice"
+            return
+        fi
+        echo "Invalid choice. Enter a number between 1 and $max."
+    done
+}
+
+# --- Step 1: Check existing config ---
+
+if [[ -f "$CONFIG_FILE" ]]; then
+    echo "Existing configuration found at $CONFIG_FILE:"
+    echo "---"
+    cat "$CONFIG_FILE"
+    echo "---"
+    echo ""
+    read -rp "Reconfigure? [y/N]: " reconfigure
+    if [[ ! "$reconfigure" =~ ^[Yy]$ ]]; then
+        echo "Keeping existing configuration."
+        exit 0
+    fi
+    echo ""
+fi
+
+# --- Step 2: Detect architecture ---
+
+ARCH="$(uname -m)"
+if [[ "$ARCH" == "arm64" ]]; then
+    DDC_TOOL="m1ddc"
+    echo "Detected Apple Silicon (arm64) — will use m1ddc"
+else
+    DDC_TOOL="ddcctl"
+    echo "Detected Intel ($ARCH) — will use ddcctl"
+fi
+echo ""
+
+# --- Step 3: Check dependencies ---
+
+MISSING=()
+
+if ! command -v brew &>/dev/null; then
+    echo "Error: Homebrew is required but not installed."
+    echo "Install it from https://brew.sh"
+    exit 1
+fi
+
+if ! command -v blueutil &>/dev/null; then
+    MISSING+=("blueutil")
+fi
+
+if ! command -v "$DDC_TOOL" &>/dev/null; then
+    MISSING+=("$DDC_TOOL")
+fi
+
+if [[ ${#MISSING[@]} -gt 0 ]]; then
+    echo "Missing dependencies: ${MISSING[*]}"
+    read -rp "Install via Homebrew? [Y/n]: " install_deps
+    if [[ "$install_deps" =~ ^[Nn]$ ]]; then
+        echo "Cannot continue without dependencies. Exiting."
+        exit 1
+    fi
+    for dep in "${MISSING[@]}"; do
+        echo "Installing $dep..."
+        brew install "$dep"
+    done
+    echo ""
+fi
+
+echo "All dependencies installed."
+echo ""
+
+# --- Step 4: Keyboard selection ---
+
+echo "Scanning paired Bluetooth devices..."
+echo ""
+
+DEVICES=()
+MACS=()
+while IFS= read -r line; do
+    # blueutil --paired outputs lines like:
+    # address: CB-A6-8B-05-80-A9, connected (master, -67 dBm), not favourite, paired, name: "MX Keys", ...
+    mac=$(echo "$line" | grep -oE '[0-9A-Fa-f]{2}(-[0-9A-Fa-f]{2}){5}' | head -1)
+    name=$(echo "$line" | sed -n 's/.*name: "\([^"]*\)".*/\1/p')
+    if [[ -n "$mac" && -n "$name" ]]; then
+        DEVICES+=("$name")
+        MACS+=("$mac")
+    fi
+done < <(blueutil --paired)
+
+if [[ ${#DEVICES[@]} -eq 0 ]]; then
+    echo "No paired Bluetooth devices found."
+    echo "Pair your keyboard in System Settings > Bluetooth first."
+    exit 1
+fi
+
+echo "Paired Bluetooth devices:"
+for i in "${!DEVICES[@]}"; do
+    printf "  %d) %s (%s)\n" $((i + 1)) "${DEVICES[$i]}" "${MACS[$i]}"
+done
+echo ""
+
+choice=$(prompt_choice "Select your keyboard" "${#DEVICES[@]}")
+KEYBOARD_MAC="${MACS[$((choice - 1))]}"
+KEYBOARD_NAME="${DEVICES[$((choice - 1))]}"
+echo "Selected: $KEYBOARD_NAME ($KEYBOARD_MAC)"
+echo ""
+
+# --- Step 5: Monitor selection ---
+
+echo "Scanning connected monitors..."
+echo ""
+
+MONITORS=()
+MONITOR_NUMS=()
+
+if [[ "$DDC_TOOL" == "m1ddc" ]]; then
+    while IFS= read -r line; do
+        # m1ddc display list outputs lines like: "1 - Dell U4919DW"
+        num=$(echo "$line" | sed -n 's/^\([0-9]*\) - .*/\1/p')
+        name=$(echo "$line" | sed -n 's/^[0-9]* - \(.*\)/\1/p')
+        if [[ -n "$num" && -n "$name" ]]; then
+            MONITORS+=("$name")
+            MONITOR_NUMS+=("$num")
+        fi
+    done < <(m1ddc display list 2>/dev/null || true)
+else
+    for d in 1 2 3 4; do
+        output=$(ddcctl -d "$d" 2>&1 || true)
+        name=$(echo "$output" | sed -n 's/.*D: *[0-9]* - \(.*\)/\1/p' | head -1)
+        if [[ -z "$name" ]]; then
+            name=$(echo "$output" | grep -oP '(?<=I: ).*' | head -1 || true)
+        fi
+        if [[ -n "$name" && ! "$output" =~ "No monitor" && ! "$output" =~ "error" ]]; then
+            MONITORS+=("$name")
+            MONITOR_NUMS+=("$d")
+        fi
+    done
+fi
+
+if [[ ${#MONITORS[@]} -eq 0 ]]; then
+    echo "No monitors found via $DDC_TOOL."
+    echo "Make sure your monitor is connected (dock/cable plugged in) and try again."
+    echo "Note: DDC/CI must be enabled in your monitor's OSD settings."
+    exit 1
+fi
+
+echo "Detected monitors:"
+for i in "${!MONITORS[@]}"; do
+    printf "  %d) %s (display %s)\n" $((i + 1)) "${MONITORS[$i]}" "${MONITOR_NUMS[$i]}"
+done
+echo ""
+
+choice=$(prompt_choice "Select your monitor" "${#MONITORS[@]}")
+MONITOR_NAME="${MONITORS[$((choice - 1))]}"
+MONITOR_DISPLAY_NUM="${MONITOR_NUMS[$((choice - 1))]}"
+echo "Selected: $MONITOR_NAME (display $MONITOR_DISPLAY_NUM)"
+echo ""
+
+# --- Step 6: Input source selection ---
+
+echo "Common DDC/CI input source codes:"
+if [[ "$DDC_TOOL" == "m1ddc" ]]; then
+    echo "  1) USB-C   (27) — most common for USB-C on Apple Silicon"
+    echo "  2) HDMI-1  (17)"
+    echo "  3) HDMI-2  (18)"
+    echo "  4) DP-1    (15)"
+    echo "  5) DP-2    (16)"
+    echo "  6) Custom code"
+    CODES=(27 17 18 15 16)
+else
+    echo "  1) USB-C   (14)"
+    echo "  2) HDMI-1  (17)"
+    echo "  3) HDMI-2  (18)"
+    echo "  4) DP-1    (15)"
+    echo "  5) DP-2    (16)"
+    echo "  6) Custom code"
+    CODES=(14 17 18 15 16)
+fi
+echo ""
+
+choice=$(prompt_choice "Select the input your Mac is connected to" 6)
+if [[ "$choice" -eq 6 ]]; then
+    read -rp "Enter custom DDC/CI input code: " INPUT_CODE
+else
+    INPUT_CODE="${CODES[$((choice - 1))]}"
+fi
+echo "Selected input code: $INPUT_CODE"
+echo ""
+
+# --- Step 7: Confirm & save ---
+
+echo "=== Configuration Summary ==="
+echo "  Keyboard:    $KEYBOARD_NAME ($KEYBOARD_MAC)"
+echo "  DDC Tool:    $DDC_TOOL"
+echo "  Monitor:     $MONITOR_NAME (display $MONITOR_DISPLAY_NUM)"
+echo "  Input Code:  $INPUT_CODE"
+echo "  Config File: $CONFIG_FILE"
+echo "============================="
+echo ""
+
+read -rp "Save this configuration? [Y/n]: " confirm
+if [[ "$confirm" =~ ^[Nn]$ ]]; then
+    echo "Aborted. No configuration saved."
+    exit 1
+fi
+
+mkdir -p "$CONFIG_DIR"
+cat > "$CONFIG_FILE" <<EOF
+KEYBOARD_MAC="$KEYBOARD_MAC"
+KEYBOARD_NAME="$KEYBOARD_NAME"
+DDC_TOOL="$DDC_TOOL"
+MONITOR_NAME="$MONITOR_NAME"
+MONITOR_DISPLAY_NUM="$MONITOR_DISPLAY_NUM"
+INPUT_CODE="$INPUT_CODE"
+EOF
+
+echo "Configuration saved to $CONFIG_FILE"
