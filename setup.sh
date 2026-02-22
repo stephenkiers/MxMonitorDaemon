@@ -1,8 +1,14 @@
 #!/bin/bash
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONFIG_DIR="$HOME/.config/monitor-switch"
 CONFIG_FILE="$CONFIG_DIR/config"
+PLIST_NAME="com.user.monitor-switch.plist"
+PLIST_TEMPLATE="$SCRIPT_DIR/$PLIST_NAME.template"
+PLIST_GENERATED="$SCRIPT_DIR/$PLIST_NAME"
+LAUNCH_AGENTS="$HOME/Library/LaunchAgents"
+LOG_DIR="$HOME/.local/log"
 
 # --- Helpers ---
 
@@ -20,7 +26,38 @@ prompt_choice() {
     done
 }
 
-# --- Step 1: Check existing config ---
+stop_daemon() {
+    if launchctl list 2>/dev/null | grep -q "com.user.monitor-switch"; then
+        echo "Stopping running daemon..."
+        launchctl bootout "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME" 2>/dev/null || true
+        echo "Daemon stopped."
+    fi
+}
+
+start_daemon() {
+    echo ""
+    echo "Installing monitor-switch agent..."
+
+    mkdir -p "$LOG_DIR"
+
+    chmod +x "$SCRIPT_DIR/monitor-switch.sh"
+    chmod +x "$SCRIPT_DIR/setup.sh"
+
+    sed -e "s|__SCRIPT_DIR__|$SCRIPT_DIR|g" \
+        -e "s|__LOG_DIR__|$LOG_DIR|g" \
+        "$PLIST_TEMPLATE" > "$PLIST_GENERATED"
+
+    mkdir -p "$LAUNCH_AGENTS"
+    ln -sf "$PLIST_GENERATED" "$LAUNCH_AGENTS/$PLIST_NAME"
+
+    launchctl bootout "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME"
+
+    echo "Done! monitor-switch agent is running."
+    echo "Check status: launchctl list | grep monitor-switch"
+}
+
+# --- Step 1: Handle existing installation ---
 
 if [[ -f "$CONFIG_FILE" ]]; then
     echo "Existing configuration found at $CONFIG_FILE:"
@@ -33,6 +70,10 @@ if [[ -f "$CONFIG_FILE" ]]; then
         echo "Keeping existing configuration."
         exit 0
     fi
+    echo ""
+    stop_daemon
+    rm -f "$CONFIG_FILE"
+    echo "Old configuration removed."
     echo ""
 fi
 
@@ -129,10 +170,11 @@ MONITOR_NUMS=()
 
 if [[ "$DDC_TOOL" == "m1ddc" ]]; then
     while IFS= read -r line; do
-        # m1ddc display list outputs lines like: "1 - Dell U4919DW"
-        num=$(echo "$line" | sed -n 's/^\([0-9]*\) - .*/\1/p')
-        name=$(echo "$line" | sed -n 's/^[0-9]* - \(.*\)/\1/p')
-        if [[ -n "$num" && -n "$name" ]]; then
+        # m1ddc display list outputs lines like: "[2] LG ULTRAFINE (D8B42437-...)"
+        num=$(echo "$line" | sed -n 's/^\[\([0-9]*\)\].*/\1/p')
+        # Extract name between "] " and the last " (" (UUID parenthetical)
+        name=$(echo "$line" | sed -n 's/^\[[0-9]*\] \(.*\) ([0-9A-Fa-f-]*)$/\1/p')
+        if [[ -n "$num" && -n "$name" && "$name" != "(null)" ]]; then
             MONITORS+=("$name")
             MONITOR_NUMS+=("$num")
         fi
@@ -232,3 +274,7 @@ INPUT_CODE="$INPUT_CODE"
 EOF
 
 echo "Configuration saved to $CONFIG_FILE"
+
+# --- Step 8: Install and start daemon ---
+
+start_daemon
