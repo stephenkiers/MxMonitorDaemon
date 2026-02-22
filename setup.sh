@@ -140,11 +140,8 @@ if [[ "$DDC_TOOL" == "m1ddc" ]]; then
 else
     for d in 1 2 3 4; do
         output=$(ddcctl -d "$d" 2>&1 || true)
-        name=$(echo "$output" | sed -n 's/.*D: *[0-9]* - \(.*\)/\1/p' | head -1)
-        if [[ -z "$name" ]]; then
-            name=$(echo "$output" | sed -n 's/.*I: \(.*\)/\1/p' | head -1)
-        fi
-        if [[ -n "$name" && ! "$output" =~ "No monitor" && ! "$output" =~ "error" ]]; then
+        name=$(echo "$output" | sed -n 's/.*I: got edid\.name: \(.*\)/\1/p' | head -1)
+        if [[ -n "$name" ]]; then
             MONITORS+=("$name")
             MONITOR_NUMS+=("$d")
         fi
