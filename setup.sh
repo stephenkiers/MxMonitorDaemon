@@ -166,17 +166,17 @@ echo "Scanning connected monitors..."
 echo ""
 
 MONITORS=()
-MONITOR_NUMS=()
+MONITOR_IDS=()
 
 if [[ "$DDC_TOOL" == "m1ddc" ]]; then
     while IFS= read -r line; do
-        # m1ddc display list outputs lines like: "[2] LG ULTRAFINE (D8B42437-...)"
-        num=$(echo "$line" | sed -n 's/^\[\([0-9]*\)\].*/\1/p')
-        # Extract name between "] " and the last " (" (UUID parenthetical)
+        # m1ddc display list outputs lines like: "[2] LG ULTRAFINE (D8B42437-E107-4872-957B-5EE3C7398CBE)"
+        # Extract UUID (stable) instead of display number (shifts on dock reconnect)
+        uuid=$(echo "$line" | sed -n 's/.*(\([0-9A-Fa-f-]*\))$/\1/p')
         name=$(echo "$line" | sed -n 's/^\[[0-9]*\] \(.*\) ([0-9A-Fa-f-]*)$/\1/p')
-        if [[ -n "$num" && -n "$name" && "$name" != "(null)" ]]; then
+        if [[ -n "$uuid" && -n "$name" && "$name" != "(null)" ]]; then
             MONITORS+=("$name")
-            MONITOR_NUMS+=("$num")
+            MONITOR_IDS+=("$uuid")
         fi
     done < <(m1ddc display list 2>/dev/null || true)
 else
@@ -185,7 +185,7 @@ else
         name=$(echo "$output" | sed -n 's/.*I: got edid\.name: \(.*\)/\1/p' | head -1)
         if [[ -n "$name" ]]; then
             MONITORS+=("$name")
-            MONITOR_NUMS+=("$d")
+            MONITOR_IDS+=("$d")
         fi
     done
 fi
@@ -199,14 +199,14 @@ fi
 
 echo "Detected monitors:"
 for i in "${!MONITORS[@]}"; do
-    printf "  %d) %s (display %s)\n" $((i + 1)) "${MONITORS[$i]}" "${MONITOR_NUMS[$i]}"
+    printf "  %d) %s\n" $((i + 1)) "${MONITORS[$i]}"
 done
 echo ""
 
 choice=$(prompt_choice "Select your monitor" "${#MONITORS[@]}")
 MONITOR_NAME="${MONITORS[$((choice - 1))]}"
-MONITOR_DISPLAY_NUM="${MONITOR_NUMS[$((choice - 1))]}"
-echo "Selected: $MONITOR_NAME (display $MONITOR_DISPLAY_NUM)"
+MONITOR_DISPLAY_ID="${MONITOR_IDS[$((choice - 1))]}"
+echo "Selected: $MONITOR_NAME"
 echo ""
 
 # --- Step 6: Input source selection ---
@@ -245,7 +245,7 @@ echo ""
 echo "=== Configuration Summary ==="
 echo "  Keyboard:    $KEYBOARD_NAME ($KEYBOARD_MAC)"
 echo "  DDC Tool:    $DDC_TOOL"
-echo "  Monitor:     $MONITOR_NAME (display $MONITOR_DISPLAY_NUM)"
+echo "  Monitor:     $MONITOR_NAME ($MONITOR_DISPLAY_ID)"
 echo "  Input Code:  $INPUT_CODE"
 echo "  Config File: $CONFIG_FILE"
 echo "============================="
@@ -269,7 +269,7 @@ KEYBOARD_MAC="$KEYBOARD_MAC_SAFE"
 KEYBOARD_NAME="$KEYBOARD_NAME_SAFE"
 DDC_TOOL="$DDC_TOOL"
 MONITOR_NAME="$MONITOR_NAME_SAFE"
-MONITOR_DISPLAY_NUM="$MONITOR_DISPLAY_NUM"
+MONITOR_DISPLAY_ID="$MONITOR_DISPLAY_ID"
 INPUT_CODE="$INPUT_CODE"
 EOF
 

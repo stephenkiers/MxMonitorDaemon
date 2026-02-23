@@ -16,7 +16,7 @@ fi
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
 
-for var in KEYBOARD_MAC DDC_TOOL MONITOR_NAME MONITOR_DISPLAY_NUM INPUT_CODE; do
+for var in KEYBOARD_MAC DDC_TOOL MONITOR_NAME MONITOR_DISPLAY_ID INPUT_CODE; do
     if [[ -z "${!var}" ]]; then
         log "Missing required config key: $var — run install.sh --reconfigure"
         sleep 60
@@ -28,14 +28,14 @@ log "Starting monitor-switch daemon"
 log "  KEYBOARD_MAC=$KEYBOARD_MAC"
 log "  DDC_TOOL=$DDC_TOOL"
 log "  MONITOR_NAME=$MONITOR_NAME"
-log "  MONITOR_DISPLAY_NUM=$MONITOR_DISPLAY_NUM"
+log "  MONITOR_DISPLAY_ID=$MONITOR_DISPLAY_ID"
 log "  INPUT_CODE=$INPUT_CODE"
 log "  blueutil=$(command -v blueutil || echo 'NOT FOUND')"
 log "  $DDC_TOOL=$(command -v "$DDC_TOOL" || echo 'NOT FOUND')"
 
 switch_monitor_ddcctl() {
-    # Try the configured display number first
-    for d in "$MONITOR_DISPLAY_NUM" 1 2 3 4; do
+    # MONITOR_DISPLAY_ID is a number for ddcctl; try configured first, then scan
+    for d in "$MONITOR_DISPLAY_ID" 1 2 3 4; do
         if ddcctl -d "$d" 2>&1 | grep -qF "$MONITOR_NAME"; then
             log "Found $MONITOR_NAME at display $d, switching to input $INPUT_CODE"
             ddcctl -d "$d" -i "$INPUT_CODE"
@@ -47,8 +47,8 @@ switch_monitor_ddcctl() {
 }
 
 switch_monitor_m1ddc() {
-    log "Switching display $MONITOR_DISPLAY_NUM to input $INPUT_CODE"
-    m1ddc display "$MONITOR_DISPLAY_NUM" set input "$INPUT_CODE"
+    log "Switching display $MONITOR_DISPLAY_ID to input $INPUT_CODE"
+    m1ddc display "$MONITOR_DISPLAY_ID" set input "$INPUT_CODE"
 }
 
 switch_monitor() {
