@@ -5,7 +5,7 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
-CONFIG_FILE="$HOME/.config/monitor-switch/config"
+CONFIG_FILE="/etc/monitor-switch/config"
 
 if [[ ! -f "$CONFIG_FILE" ]]; then
     log "Config not found at $CONFIG_FILE — run install.sh to set up"

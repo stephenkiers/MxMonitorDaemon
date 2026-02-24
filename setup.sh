@@ -1,16 +1,34 @@
 #!/bin/bash
 set -e
 
+if [[ "$EUID" -ne 0 ]]; then
+    echo "Error: This script must be run with sudo."
+    echo "Usage: sudo ./setup.sh"
+    exit 1
+fi
+
+REAL_USER="${SUDO_USER:-$(whoami)}"
+REAL_UID="$(id -u "$REAL_USER")"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-CONFIG_DIR="$HOME/.config/monitor-switch"
+CONFIG_DIR="/etc/monitor-switch"
 CONFIG_FILE="$CONFIG_DIR/config"
-PLIST_NAME="com.user.monitor-switch.plist"
+PLIST_NAME="com.monitor-switch.plist"
 PLIST_TEMPLATE="$SCRIPT_DIR/$PLIST_NAME.template"
 PLIST_GENERATED="$SCRIPT_DIR/$PLIST_NAME"
-LAUNCH_AGENTS="$HOME/Library/LaunchAgents"
-LOG_DIR="$HOME/.local/log"
+LAUNCH_AGENTS="/Library/LaunchAgents"
+LOG_DIR="/var/log/monitor-switch"
+
+# Legacy per-user paths (for migration)
+LEGACY_PLIST_NAME="com.user.monitor-switch.plist"
+LEGACY_USER_HOME=$(eval echo "~$REAL_USER")
+LEGACY_LAUNCH_AGENTS="$LEGACY_USER_HOME/Library/LaunchAgents"
 
 # --- Helpers ---
+
+run_as_user() {
+    sudo -u "$REAL_USER" "$@"
+}
 
 prompt_choice() {
     local prompt="$1"
@@ -27,10 +45,29 @@ prompt_choice() {
 }
 
 stop_daemon() {
-    if launchctl list 2>/dev/null | grep -q "com.user.monitor-switch"; then
+    if launchctl print "gui/$REAL_UID/com.monitor-switch" &>/dev/null; then
         echo "Stopping running daemon..."
-        launchctl bootout "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME" 2>/dev/null || true
+        launchctl bootout "gui/$REAL_UID/com.monitor-switch" 2>/dev/null || true
         echo "Daemon stopped."
+    fi
+}
+
+migrate_legacy() {
+    # Stop and remove old per-user daemon if present
+    if launchctl print "gui/$REAL_UID/com.user.monitor-switch" &>/dev/null; then
+        echo "Stopping legacy per-user daemon..."
+        launchctl bootout "gui/$REAL_UID/com.user.monitor-switch" 2>/dev/null || true
+        echo "Legacy daemon stopped."
+    fi
+
+    if [[ -f "$LEGACY_LAUNCH_AGENTS/$LEGACY_PLIST_NAME" ]]; then
+        echo "Removing legacy plist from $LEGACY_LAUNCH_AGENTS..."
+        rm -f "$LEGACY_LAUNCH_AGENTS/$LEGACY_PLIST_NAME"
+    fi
+
+    # Clean up old generated plist in repo dir
+    if [[ -f "$SCRIPT_DIR/$LEGACY_PLIST_NAME" ]]; then
+        rm -f "$SCRIPT_DIR/$LEGACY_PLIST_NAME"
     fi
 }
 
@@ -39,23 +76,28 @@ start_daemon() {
     echo "Installing monitor-switch agent..."
 
     mkdir -p "$LOG_DIR"
+    chmod 1777 "$LOG_DIR"
 
     chmod +x "$SCRIPT_DIR/monitor-switch.sh"
     chmod +x "$SCRIPT_DIR/setup.sh"
 
     sed -e "s|__SCRIPT_DIR__|$SCRIPT_DIR|g" \
-        -e "s|__LOG_DIR__|$LOG_DIR|g" \
         "$PLIST_TEMPLATE" > "$PLIST_GENERATED"
 
-    mkdir -p "$LAUNCH_AGENTS"
-    ln -sf "$PLIST_GENERATED" "$LAUNCH_AGENTS/$PLIST_NAME"
+    cp "$PLIST_GENERATED" "$LAUNCH_AGENTS/$PLIST_NAME"
+    chown root:wheel "$LAUNCH_AGENTS/$PLIST_NAME"
+    chmod 644 "$LAUNCH_AGENTS/$PLIST_NAME"
 
-    launchctl bootout "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENTS/$PLIST_NAME"
+    launchctl bootout "gui/$REAL_UID/com.monitor-switch" 2>/dev/null || true
+    launchctl bootstrap "gui/$REAL_UID" "$LAUNCH_AGENTS/$PLIST_NAME"
 
     echo "Done! monitor-switch agent is running."
     echo "Check status: launchctl list | grep monitor-switch"
 }
+
+# --- Step 0: Migrate legacy per-user install ---
+
+migrate_legacy
 
 # --- Step 1: Handle existing installation ---
 
@@ -93,17 +135,17 @@ echo ""
 
 MISSING=()
 
-if ! command -v brew &>/dev/null; then
-    echo "Error: Homebrew is required but not installed."
+if ! run_as_user bash -c 'command -v brew' &>/dev/null; then
+    echo "Error: Homebrew is required but not installed for user $REAL_USER."
     echo "Install it from https://brew.sh"
     exit 1
 fi
 
-if ! command -v blueutil &>/dev/null; then
+if ! run_as_user bash -c "command -v blueutil" &>/dev/null; then
     MISSING+=("blueutil")
 fi
 
-if ! command -v "$DDC_TOOL" &>/dev/null; then
+if ! run_as_user bash -c "command -v $DDC_TOOL" &>/dev/null; then
     MISSING+=("$DDC_TOOL")
 fi
 
@@ -116,7 +158,7 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
     fi
     for dep in "${MISSING[@]}"; do
         echo "Installing $dep..."
-        brew install "$dep"
+        run_as_user brew install "$dep"
     done
     echo ""
 fi
@@ -140,7 +182,7 @@ while IFS= read -r line; do
         DEVICES+=("$name")
         MACS+=("$mac")
     fi
-done < <(blueutil --paired)
+done < <(run_as_user blueutil --paired)
 
 if [[ ${#DEVICES[@]} -eq 0 ]]; then
     echo "No paired Bluetooth devices found."
@@ -178,10 +220,10 @@ if [[ "$DDC_TOOL" == "m1ddc" ]]; then
             MONITORS+=("$name")
             MONITOR_IDS+=("$uuid")
         fi
-    done < <(m1ddc display list 2>/dev/null || true)
+    done < <(run_as_user m1ddc display list 2>/dev/null || true)
 else
     for d in 1 2 3 4; do
-        output=$(ddcctl -d "$d" 2>&1 || true)
+        output=$(run_as_user ddcctl -d "$d" 2>&1 || true)
         name=$(echo "$output" | sed -n 's/.*I: got edid\.name: \(.*\)/\1/p' | head -1)
         if [[ -n "$name" ]]; then
             MONITORS+=("$name")
@@ -272,6 +314,8 @@ MONITOR_NAME="$MONITOR_NAME_SAFE"
 MONITOR_DISPLAY_ID="$MONITOR_DISPLAY_ID"
 INPUT_CODE="$INPUT_CODE"
 EOF
+
+chmod 644 "$CONFIG_FILE"
 
 echo "Configuration saved to $CONFIG_FILE"
 

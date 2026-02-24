@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.user.monitor-switch</string>
+    <string>com.monitor-switch</string>
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
@@ -14,8 +14,8 @@
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>__LOG_DIR__/monitor-switch.stdout.log</string>
+    <string>/var/log/monitor-switch/monitor-switch.stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>__LOG_DIR__/monitor-switch.stderr.log</string>
+    <string>/var/log/monitor-switch/monitor-switch.stderr.log</string>
 </dict>
 </plist>
