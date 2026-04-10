@@ -16,6 +16,11 @@ fi
 # shellcheck source=/dev/null
 source "$CONFIG_FILE"
 
+# Migrate legacy config key (MONITOR_DISPLAY_NUM -> MONITOR_DISPLAY_ID)
+if [[ -z "$MONITOR_DISPLAY_ID" && -n "$MONITOR_DISPLAY_NUM" ]]; then
+    MONITOR_DISPLAY_ID="$MONITOR_DISPLAY_NUM"
+fi
+
 for var in KEYBOARD_MAC DDC_TOOL MONITOR_NAME MONITOR_DISPLAY_ID INPUT_CODE; do
     if [[ -z "${!var}" ]]; then
         log "Missing required config key: $var — run install.sh --reconfigure"

@@ -254,23 +254,13 @@ echo ""
 # --- Step 6: Input source selection ---
 
 echo "Common DDC/CI input source codes:"
-if [[ "$DDC_TOOL" == "m1ddc" ]]; then
-    echo "  1) USB-C   (27) — most common for USB-C on Apple Silicon"
-    echo "  2) HDMI-1  (17)"
-    echo "  3) HDMI-2  (18)"
-    echo "  4) DP-1    (15)"
-    echo "  5) DP-2    (16)"
-    echo "  6) Custom code"
-    CODES=(27 17 18 15 16)
-else
-    echo "  1) USB-C   (14)"
-    echo "  2) HDMI-1  (17)"
-    echo "  3) HDMI-2  (18)"
-    echo "  4) DP-1    (15)"
-    echo "  5) DP-2    (16)"
-    echo "  6) Custom code"
-    CODES=(14 17 18 15 16)
-fi
+echo "  1) USB-C   (27)"
+echo "  2) HDMI-1  (17)"
+echo "  3) HDMI-2  (18)"
+echo "  4) DP-1    (15)"
+echo "  5) DP-2    (16)"
+echo "  6) Custom code"
+CODES=(27 17 18 15 16)
 echo ""
 
 choice=$(prompt_choice "Select the input your Mac is connected to" 6)
